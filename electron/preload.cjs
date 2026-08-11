@@ -1,0 +1,24 @@
+// Preload: exposes a narrow, typed surface on `window.electronAPI`.
+//
+// The wrapper window runs with `contextIsolation: false` (mirroring SiYuan's
+// own desktop build, required so the kernel UI's subframe can `require` Node).
+// Because context isolation is OFF, the preload SHARES the page's JS context,
+// so we assign `window.electronAPI` directly. Do NOT use
+// `contextBridge.exposeInMainWorld` here — under `contextIsolation: false` it
+// does NOT bind to the page world, which leaves `window.electronAPI` undefined
+// and makes the renderer throw "Electron API 不可用". The preload stays
+// privileged and may still `require("electron")`.
+const { ipcRenderer } = require("electron");
+
+window.electronAPI = {
+  platform: process.platform,
+  useSiyuanTitlebar: process.env.SIYUAN_USE_TITLEBAR === "1",
+  invoke: (cmd, args) => ipcRenderer.invoke(cmd, args),
+  onSwitchNode: (cb) => {
+    const listener = (_e, id) => cb(id);
+    ipcRenderer.on("switch-node", listener);
+    return () => ipcRenderer.removeListener("switch-node", listener);
+  },
+  windowAction: (action) => ipcRenderer.invoke("window_action", action),
+  copyText: (text) => ipcRenderer.invoke("copy_text", text),
+};

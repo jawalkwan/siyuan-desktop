@@ -1,0 +1,60 @@
+{
+  "name": "siyuan-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A cross-platform desktop client for self-hosted SiYuan Note with multi-node management and fast switching. Built with Electron (Chromium webview) for best web compatibility.",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k -n VITE,ELECTRON \"vite\" \"cross-env ELECTRON_DEV=1 wait-on tcp:127.0.0.1:1420 && electron .\"",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "start": "electron .",
+    "dist": "npm run build && electron-builder"
+  },
+  "dependencies": {
+    "auto-launch": "^5.0.5",
+    "http-proxy": "^1.18.1",
+    "keytar": "^7.9.0",
+    "node-fetch": "^2.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "com.siyuan.desktop",
+    "productName": "SiYuan Desktop",
+    "icon": "electron/assets/icon",
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "${productName}-${version}-setup.${ext}"
+    }
+  }
+}

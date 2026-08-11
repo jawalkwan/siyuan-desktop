@@ -1,0 +1,36 @@
+# ===== 依赖 =====
+node_modules/
+
+# ===== 构建产物 =====
+# vite 打包输出（electron-builder 的 files 会重新包含，无需入库）
+dist/
+# electron-builder 打包输出
+release/
+# tsc / vite 增量构建缓存
+*.tsbuildinfo
+*.timestamp-*.mjs
+
+# ===== 日志 =====
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ===== 环境变量 / 密钥（不要入库）=====
+.env
+.env.*
+!.env.example
+
+# ===== 操作系统文件 =====
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ===== 编辑器 / IDE =====
+.vscode/
+.idea/
+*.swp
+
+# ===== 说明 =====
+# .workbuddy/ 为项目相关的代理记忆数据，按项目约定保留，不在此忽略。
