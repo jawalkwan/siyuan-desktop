@@ -10,7 +10,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "start": "electron .",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ electron-builder"
   },
   "dependencies": {
     "auto-launch": "^5.0.5",
@@ -33,7 +33,7 @@
     "wait-on": "^8.0.1"
   },
   "build": {
-    "appId": "com.siyuan.desktop",
+    "appId": "org.fackyou.sydesktop",
     "productName": "SiYuan Desktop",
     "icon": "electron/assets/icon",
     "files": [
@@ -48,7 +48,8 @@
       "target": [
         "dmg"
       ],
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "identity": null
     },
     "win": {
       "target": [

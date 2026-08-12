@@ -19,7 +19,11 @@ try {
     nodeFetch(url, Object.assign({}, opts, { agent: _fetchAgent }));
 } catch (_) {}
 
-const KEYRING_SVC = "com.siyuan.desktop";
+// Current keychain service name. Kept in sync with build.appId
+// (org.fackyou.sydesktop). KEYRING_SVC_LEGACY is only used by migrateKeyring()
+// to move previously-saved secrets off the old service name.
+const KEYRING_SVC = "org.fackyou.sydesktop";
+const KEYRING_SVC_LEGACY = "com.siyuan.desktop";
 
 function normalizeUrl(raw) {
   let u = (raw || "").trim();
@@ -99,6 +103,27 @@ class Store {
     try {
       await keytar.deletePassword(KEYRING_SVC, id);
     } catch (_) {}
+  }
+
+  // One-time move of secrets stored under the legacy service name
+  // (com.siyuan.desktop) into the current one. Idempotent: re-running just
+  // finds nothing left to do. Wrapped so a missing keychain never blocks boot.
+  async migrateKeyring() {
+    let ids = [];
+    try {
+      ids = this._read().nodes.map((n) => n.id);
+    } catch (_) {
+      return;
+    }
+    for (const id of ids) {
+      try {
+        const secret = await keytar.getPassword(KEYRING_SVC_LEGACY, id);
+        if (secret) {
+          await keytar.setPassword(KEYRING_SVC, id, secret);
+          await keytar.deletePassword(KEYRING_SVC_LEGACY, id);
+        }
+      } catch (_) {}
+    }
   }
 
   async upsertNode(input) {

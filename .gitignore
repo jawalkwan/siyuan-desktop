@@ -35,5 +35,13 @@ Desktop.ini
 # ===== 代理/工具记忆数据（本地保留，不入库）=====
 .workbuddy/
 
+# ===== 图标派生产物（由 tools/make_icons.py 从 icon.png 重新生成，勿入库）=====
+electron/assets/32x32.png
+electron/assets/128x128.png
+electron/assets/128x128@2x.png
+
+# ===== 备份文件 =====
+*.bak
+
 # ===== 说明 =====
 # .workbuddy/ 为本地代理记忆数据，仅保留在本地磁盘，不纳入版本控制。

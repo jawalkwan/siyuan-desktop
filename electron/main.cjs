@@ -12,6 +12,10 @@ const {
 } = require("electron");
 const AutoLaunch = require("auto-launch");
 const { startProxy, toWs } = require("./proxy.cjs");
+
+// Force Electron's UI locale to Simplified Chinese so the system menu bar
+// (and any built-in dialogs) render in Chinese regardless of the OS language.
+app.commandLine.appendSwitch("lang", "zh-CN");
 const { Store, normalizeUrl } = require("./store.cjs");
 
 // node-fetch-backed global fetch (see store.cjs for rationale). Keeps the
@@ -352,8 +356,83 @@ function registerIpc() {
   });
 }
 
+// Build a fully-Chinese application menu so the macOS system menu bar reads in
+// Chinese. Edit actions are wired via webContents.* (not macOS roles) so their
+// labels are never overridden by the OS locale.
+function buildAppMenu() {
+  const wc = () =>
+    mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const edit = (fn) => () => {
+    const w = wc();
+    if (w) fn(w);
+  };
+  const template = [
+    {
+      label: "SiYuan Desktop",
+      submenu: [
+        { label: "关于 SiYuan Desktop", role: "about" },
+        { type: "separator" },
+        { label: "隐藏 SiYuan Desktop", role: "hide" },
+        { label: "隐藏其他", role: "hideOthers" },
+        { label: "全部显示", role: "unhide" },
+        { type: "separator" },
+        { label: "退出 SiYuan Desktop", accelerator: "CmdOrCtrl+Q", click: () => { app.isQuiting = true; app.quit(); } },
+      ],
+    },
+    {
+      label: "文件",
+      submenu: [{ label: "关闭窗口", role: "close" }],
+    },
+    {
+      label: "编辑",
+      submenu: [
+        { label: "撤销", click: edit((w) => w.undo()), accelerator: "CmdOrCtrl+Z" },
+        { label: "重做", click: edit((w) => w.redo()), accelerator: "Shift+CmdOrCtrl+Z" },
+        { type: "separator" },
+        { label: "剪切", click: edit((w) => w.cut()), accelerator: "CmdOrCtrl+X" },
+        { label: "复制", click: edit((w) => w.copy()), accelerator: "CmdOrCtrl+C" },
+        { label: "粘贴", click: edit((w) => w.paste()), accelerator: "CmdOrCtrl+V" },
+        { type: "separator" },
+        { label: "全选", click: edit((w) => w.selectAll()), accelerator: "CmdOrCtrl+A" },
+      ],
+    },
+    {
+      label: "视图",
+      submenu: [
+        { label: "重新加载", role: "reload" },
+        { label: "强制重新加载", role: "forceReload" },
+        { label: "开发者工具", role: "toggleDevTools", accelerator: "F12" },
+        { type: "separator" },
+        { label: "实际大小", role: "resetZoom" },
+        { label: "放大", role: "zoomIn" },
+        { label: "缩小", role: "zoomOut" },
+        { type: "separator" },
+        { label: "切换全屏", role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "窗口",
+      submenu: [
+        { label: "最小化", role: "minimize" },
+        { label: "关闭", role: "close" },
+        { type: "separator" },
+        { label: "全部置于顶层", role: "front" },
+      ],
+    },
+    {
+      label: "帮助",
+      submenu: [{ label: "关于 SiYuan Desktop", role: "about" }],
+    },
+  ];
+  return Menu.buildFromTemplate(template);
+}
+
 app.whenReady().then(async () => {
+  // Lock the menu-bar app name to "SiYuan Desktop" in every launch mode.
+  app.setName("SiYuan Desktop");
+  Menu.setApplicationMenu(buildAppMenu());
   store = new Store(app.getPath("userData"));
+  await store.migrateKeyring();
   autoLauncher = new AutoLaunch({
     name: "SiYuan Desktop",
     path: process.execPath,
