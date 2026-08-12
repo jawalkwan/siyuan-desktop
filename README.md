@@ -85,7 +85,7 @@ siyuan-desktop/
 │   ├── components/           # 侧边栏 / 设置 / 面板 / 命令面板
 │   └── main.tsx / styles.css
 ├── tools/
-│   └── make_icons.py         # 生成 electron/assets 图标集
+│   └── make_icons.py         # 从 icon.png 派生 icon.icns / icon.ico / 小尺寸 PNG
 ├── index.html
 ├── vite.config.ts
 ├── tsconfig.json
