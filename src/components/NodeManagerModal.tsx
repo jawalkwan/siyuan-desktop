@@ -216,7 +216,8 @@ export function NodeManagerModal(props: Props) {
               <label className="field">
                 <span>{authMode === "token" ? "API Token" : "访问授权码"}</span>
                 <input
-                  type={authMode === "authCode" ? "text" : "password"}
+                  type="password"
+                  autoComplete="new-password"
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
                   placeholder={editing?.has_secret ? "（留空则保留原凭证）" : ""}
