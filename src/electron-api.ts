@@ -5,10 +5,6 @@ const w = window as any;
 
 export const platform: string = w.electronAPI?.platform || "web";
 
-// Whether SiYuan's own in-app titlebar is used instead of the wrapper chrome.
-// Mirrors the SIYUAN_USE_TITLEBAR env flag read in the main process / preload.
-export const useSiyuanTitlebar: boolean = !!w.electronAPI?.useSiyuanTitlebar;
-
 function invoke<T = any>(cmd: string, args?: any): Promise<T> {
   if (!w.electronAPI) {
     return Promise.reject(
@@ -86,13 +82,43 @@ export function onSwitchNode(cb: (id: string) => void): Promise<() => void> {
   });
 }
 
+// Tray menu → renderer overlays. The main process pushes these events; the
+// renderer opens the matching UI (SettingsModal / RecentDocsPanel / delete).
+export function onOpenSettings(cb: (nodeId: string | null) => void): Promise<() => void> {
+  return new Promise((resolve) => {
+    if (!w.electronAPI) {
+      resolve(() => {});
+      return;
+    }
+    const off = w.electronAPI.onOpenSettings(cb);
+    resolve(() => off());
+  });
+}
+
+export function onOpenRecent(cb: () => void): Promise<() => void> {
+  return new Promise((resolve) => {
+    if (!w.electronAPI) {
+      resolve(() => {});
+      return;
+    }
+    const off = w.electronAPI.onOpenRecent(cb);
+    resolve(() => off());
+  });
+}
+
+export function onDeleteNode(cb: (id: string) => void): Promise<() => void> {
+  return new Promise((resolve) => {
+    if (!w.electronAPI) {
+      resolve(() => {});
+      return;
+    }
+    const off = w.electronAPI.onDeleteNode(cb);
+    resolve(() => off());
+  });
+}
+
 export function copyText(text: string): Promise<void> {
   if (w.electronAPI?.copyText) return w.electronAPI.copyText(text);
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
-  return Promise.resolve();
-}
-
-export function windowAction(action: "minimize" | "close"): Promise<void> {
-  if (w.electronAPI?.windowAction) return w.electronAPI.windowAction(action);
   return Promise.resolve();
 }

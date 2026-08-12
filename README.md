@@ -144,8 +144,9 @@ npm start
 
 | 变量 | 说明 |
 | --- | --- |
-| `SIYUAN_USE_TITLEBAR=1` | 使用思源自绘标题栏（主要对 Windows 有效；macOS 仍保留原生红绿灯）。 |
 | `ELECTRON_DEV=1` | 开发模式（加载 Vite dev server，而非 `dist/`）。 |
+
+> 窗口控件由操作系统原生提供，wrapper 不再自绘标题栏：macOS 使用原生红绿灯（左上），Windows 使用原生最小化/最大化/关闭（右上）。承载思源 UI 的 iframe 内部仍由思源自绘并接管其控件（`siyuan-cmd` 桥接）。节点管理入口（添加/切换/最近文档）位于左侧栏。
 
 ---
 

@@ -2,16 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   onSwitchNode,
+  onOpenSettings,
+  onOpenRecent,
+  onDeleteNode,
   copyText,
-  windowAction,
-  platform,
-  useSiyuanTitlebar,
-  type HealthResult,
   type NodeInput,
   type NodePublic,
   type RecentDoc,
 } from "./electron-api";
-import { NodeSidebar } from "./components/NodeSidebar";
 import { SwitchPalette } from "./components/SwitchPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { RecentDocsPanel } from "./components/RecentDocsPanel";
@@ -21,13 +19,11 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [proxyBase, setProxyBase] = useState<string>("");
   const [iframeSrc, setIframeSrc] = useState<string>("");
-  const [health, setHealth] = useState<Record<string, HealthResult>>({});
   const [recentDocs, setRecentDocs] = useState<RecentDoc[]>([]);
   const [showRecent, setShowRecent] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [settingsNode, setSettingsNode] = useState<NodePublic | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [autostart, setAutostart] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -49,23 +45,6 @@ export default function App() {
     const list = await api.listNodes();
     setNodes(list);
     return list;
-  }, []);
-
-  const refreshHealth = useCallback(async (list: NodePublic[]) => {
-    const results = await Promise.all(
-      list.map(async (n) => {
-        try {
-          const r = await api.healthNode(n.id);
-          return [n.id, r] as const;
-        } catch (e) {
-          return [
-            n.id,
-            { ok: false, latency_ms: null, version: null, error: String(e) } as HealthResult,
-          ] as const;
-        }
-      })
-    );
-    setHealth(Object.fromEntries(results));
   }, []);
 
   const fetchRecent = useCallback(async () => {
@@ -92,6 +71,43 @@ export default function App() {
     [reloadFrame, fetchRecent, showToast]
   );
 
+  // The wrapper no longer draws any chrome — node management lives in the
+  // system tray. These handlers open the matching overlay so the renderer
+  // stays the single source of truth for node state.
+  const openSettings = (node: NodePublic | null) => {
+    setSettingsNode(node);
+    setSettingsOpen(true);
+  };
+
+  const toggleRecent = async () => {
+    if (!showRecent) await fetchRecent();
+    setShowRecent((v) => !v);
+  };
+
+  const handleDeleteNode = async (id: string) => {
+    await api.deleteNode(id);
+    await refreshNodes();
+    await api.refreshTray();
+    if (activeId === id) {
+      setActiveId(null);
+      setIframeSrc("");
+    }
+    showToast("节点已删除");
+  };
+
+  const handleSaveNode = async (input: NodeInput) => {
+    const saved = await api.upsertNode(input);
+    await refreshNodes();
+    await api.refreshTray();
+    setSettingsOpen(false);
+    showToast(input.id ? "节点已更新" : "节点已添加");
+    if (!input.id) {
+      await selectNode(saved.id);
+    }
+  };
+
+  const handleTest = (input: NodeInput) => api.testNodeConnection(input);
+
   // Initial bootstrap.
   useEffect(() => {
     (async () => {
@@ -99,17 +115,11 @@ export default function App() {
         const base = await api.getProxyBase();
         setProxyBase(base);
         proxyBaseRef.current = base;
-        const [active, list] = await Promise.all([api.getActiveNodeId(), refreshNodes()]);
+        const [active] = await Promise.all([api.getActiveNodeId(), refreshNodes()]);
         setActiveId(active);
-        await refreshHealth(list);
         if (active) {
           reloadFrame();
           await fetchRecent();
-        }
-        try {
-          setAutostart(await api.getAutostart());
-        } catch {
-          /* ignore */
         }
       } catch (e) {
         showToast(`初始化失败: ${String(e)}`);
@@ -133,6 +143,22 @@ export default function App() {
     };
   }, [reloadFrame, refreshNodes, fetchRecent]);
 
+  // React to tray menu actions (add/edit/delete node, open recent docs).
+  useEffect(() => {
+    const offs = [
+      onOpenSettings((nodeId) => {
+        const node = nodes.find((n) => n.id === nodeId) || null;
+        openSettings(node);
+      }),
+      onOpenRecent(() => toggleRecent()),
+      onDeleteNode((id) => handleDeleteNode(id)),
+    ];
+    return () => {
+      offs.forEach((p) => p.then((fn) => fn()).catch(() => {}));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodes, toggleRecent, handleDeleteNode, openSettings]);
+
   // Global Cmd/Ctrl+K to open the switch palette.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -145,105 +171,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  const openSettings = (node: NodePublic | null) => {
-    setSettingsNode(node);
-    setSettingsOpen(true);
-  };
-
-  const handleSaveNode = async (input: NodeInput) => {
-    const saved = await api.upsertNode(input);
-    await refreshNodes();
-    setSettingsOpen(false);
-    showToast(input.id ? "节点已更新" : "节点已添加");
-    if (!input.id) {
-      await selectNode(saved.id);
-    }
-  };
-
-  const handleDeleteNode = async (id: string) => {
-    await api.deleteNode(id);
-    await refreshNodes();
-    if (activeId === id) {
-      setActiveId(null);
-      setIframeSrc("");
-    }
-    showToast("节点已删除");
-  };
-
-  const handleTest = (input: NodeInput) => api.testNodeConnection(input);
-
-  const toggleRecent = async () => {
-    if (!showRecent) await fetchRecent();
-    setShowRecent((v) => !v);
-  };
-
-  const activeNode = nodes.find((n) => n.id === activeId) || null;
-
   return (
     <div className="app">
-      {!useSiyuanTitlebar && (
-        <div className="titlebar">
-          <span className="titlebar-title">SiYuan Desktop</span>
-          <span className="titlebar-sub">
-            {activeNode ? activeNode.name : "未选择节点"}
-          </span>
-          <div className="titlebar-actions">
-            {platform !== "darwin" && (
-              <>
-                <button
-                  className="tb-btn win-btn"
-                  onClick={() => windowAction("minimize")}
-                  title="最小化"
-                >
-                  —
-                </button>
-                <button
-                  className="tb-btn win-btn"
-                  onClick={() => windowAction("close")}
-                  title="关闭到托盘"
-                >
-                  ×
-                </button>
-              </>
-            )}
-            <button className="tb-btn" onClick={toggleRecent} title="最近文档">
-              文档
-            </button>
-            <button className="tb-btn" onClick={() => openSettings(null)} title="添加节点">
-              ＋
-            </button>
-            <button
-              className="tb-btn"
-              onClick={() => setShowPalette(true)}
-              title="切换节点 (Cmd/Ctrl+K)"
-            >
-              切换
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="body">
-        <NodeSidebar
-          nodes={nodes}
-          activeId={activeId}
-          health={health}
-          onSelect={selectNode}
-          onAdd={() => openSettings(null)}
-          onEdit={openSettings}
-          onDelete={handleDeleteNode}
-          onToggleRecent={toggleRecent}
-          autostart={autostart}
-          onToggleAutostart={async (v) => {
-            try {
-              await api.setAutostart(v);
-              setAutostart(v);
-            } catch (e) {
-              showToast(`开机自启设置失败: ${String(e)}`);
-            }
-          }}
-        />
-
         <main className="content">
           {loading && <div className="placeholder">正在初始化…</div>}
           {!loading && !activeId && (

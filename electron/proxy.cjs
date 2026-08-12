@@ -63,9 +63,19 @@ function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH) {
           if (url.indexOf("getConf") !== -1 && resp && typeof resp.json === "function") {
             return resp.clone().json().then(function (data) {
               try {
-                if (data && data.system) {
-                  data.system.os = CLIENT.os;
-                  if (CLIENT.platform) data.system.platform = CLIENT.platform;
+                // getConf returns { data: { conf: { system } } }; SiYuan sets
+                // window.siyuan.config = response.data.conf, so the OS is at
+                // data.data.conf.system.os.
+                if (data && data.data && data.data.conf && data.data.conf.system) {
+                  var origOs = data.data.conf.system.os;
+                  console.log("[siyuan-desktop][iframe] getConf system.os:",
+                    origOs, "-> override to client OS:", CLIENT.os);
+                  data.data.conf.system.os = CLIENT.os;
+                  if (CLIENT.platform) data.data.conf.system.platform = CLIENT.platform;
+                  // Force getBackend() to take the `os` branch (desktop client),
+                  // otherwise a kernel in docker/ios/etc. reports its container
+                  // type and the macOS traffic lights never appear.
+                  data.data.conf.system.container = "";
                 }
               } catch (e) {}
               try {
@@ -303,12 +313,26 @@ function startProxy(logger) {
   }
 
   // Server-side safety net for getConf (covers XHR-based callers too).
+  // NOTE: the correct path is data.conf.system — SiYuan assigns
+  // window.siyuan.config = response.data.conf, so data.system is always
+  // undefined here and the old rewrite never fired.
+  // Server-side safety net for getConf (covers XHR-based callers too).
+  // getConf returns { code, msg, data: { conf: {...}, isPublish, start } } and
+  // SiYuan assigns window.siyuan.config = response.data.conf — so the OS lives
+  // at data.data.conf.system.os. (The previous writes used data.system / then
+  // data.conf.system and never matched, leaving SiYuan on the kernel's OS.)
   function rewriteGetConf(json) {
     try {
       const data = JSON.parse(json);
-      if (data && data.system) {
-        data.system.os = CLIENT_INFO.os;
-        if (CLIENT_INFO.platform) data.system.platform = CLIENT_INFO.platform;
+      if (data && data.data && data.data.conf && data.data.conf.system) {
+        const origOs = data.data.conf.system.os;
+        data.data.conf.system.os = CLIENT_INFO.os;
+        if (CLIENT_INFO.platform) data.data.conf.system.platform = CLIENT_INFO.platform;
+        // Force getBackend() to the `os` branch so a kernel in docker/ios/...
+        // does not report its container type instead of the client os.
+        data.data.conf.system.container = "";
+        logger && logger("[platform][getConf] kernel system.os=" + origOs +
+          " -> client os=" + CLIENT_INFO.os + " (container cleared)");
       }
       return JSON.stringify(data);
     } catch (e) {
@@ -319,6 +343,8 @@ function startProxy(logger) {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const port = server.address().port;
+      logger && logger("[platform] Electron host process.platform=" + process.platform +
+        " | SiYuan client OS=" + CLIENT_INFO.os);
       logger && logger("proxy listening on 127.0.0.1:" + port);
       resolve({
         port,

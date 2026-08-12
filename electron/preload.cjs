@@ -10,15 +10,31 @@
 // privileged and may still `require("electron")`.
 const { ipcRenderer } = require("electron");
 
+console.log("[siyuan-desktop][preload] platform =", process.platform,
+  "| exposed electronAPI.platform =", process.platform);
+
 window.electronAPI = {
   platform: process.platform,
-  useSiyuanTitlebar: process.env.SIYUAN_USE_TITLEBAR === "1",
   invoke: (cmd, args) => ipcRenderer.invoke(cmd, args),
   onSwitchNode: (cb) => {
     const listener = (_e, id) => cb(id);
     ipcRenderer.on("switch-node", listener);
     return () => ipcRenderer.removeListener("switch-node", listener);
   },
-  windowAction: (action) => ipcRenderer.invoke("window_action", action),
   copyText: (text) => ipcRenderer.invoke("copy_text", text),
+  onOpenSettings: (cb) => {
+    const listener = (_e, nodeId) => cb(nodeId);
+    ipcRenderer.on("open-settings", listener);
+    return () => ipcRenderer.removeListener("open-settings", listener);
+  },
+  onOpenRecent: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("open-recent", listener);
+    return () => ipcRenderer.removeListener("open-recent", listener);
+  },
+  onDeleteNode: (cb) => {
+    const listener = (_e, id) => cb(id);
+    ipcRenderer.on("delete-node", listener);
+    return () => ipcRenderer.removeListener("delete-node", listener);
+  },
 };

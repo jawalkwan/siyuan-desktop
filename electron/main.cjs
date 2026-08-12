@@ -35,6 +35,7 @@ let tray = null;
 let proxy = null; // { port, setActiveUpstream, getActiveUpstream }
 let store = null;
 let autoLauncher = null;
+let _autostartEnabled = false;
 
 function log(...a) {
   console.log("[siyuan-desktop]", ...a);
@@ -42,27 +43,23 @@ function log(...a) {
 
 function createWindow() {
   const isMac = process.platform === "darwin";
-  // Opt into SiYuan's own in-app titlebar (Goal 3). Gated behind SIYUAN_USE_TITLEBAR=1
-  // so the default UX is unchanged.
-  // Platform nuance (verified in siyuan source): SiYuan only DRAWS its own
-  // min/max/close controls when system.os !== "darwin" — on macOS it relies on the
-  // native traffic lights. So the frameless "SiYuan-draws-controls" mode is only
-  // valid on Windows. On macOS we ALWAYS keep frame:false + titleBarStyle:"hidden"
-  // (native traffic lights), and the renderer simply drops our wrapper chrome when
-  // the flag is on. Going frameless on macOS would otherwise leave NO window controls.
-  const useSiyuanTitlebar = process.env.SIYUAN_USE_TITLEBAR === "1";
-  const siyuanDrawsControls = useSiyuanTitlebar && !isMac;
+  log("[platform] Electron host process.platform =", process.platform, "| isMac =", isMac);
+  // Follow SiYuan's own desktop scheme: the wrapper never draws its own
+  // titlebar. We always keep the native frame and hide the system title bar
+  // (titleBarStyle:"hidden") so the OS-supplied window controls show:
+  //   - macOS  : native traffic lights (top-left), visible because frame:true.
+  //   - Windows: native min/max/close (top-right) stay under "hidden".
+  // SiYuan's own in-app UI (loaded in the iframe) draws/positions its controls
+  // on top and drives them via the `siyuan-cmd` bridge below.
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 800,
     minHeight: 600,
     title: "SiYuan Desktop",
-    // Frameless only where SiYuan supplies its own controls (Windows). On macOS we
-    // keep frame:false + titleBarStyle:"hidden" so the native traffic lights show.
-    frame: siyuanDrawsControls ? false : !isMac,
-    titleBarStyle: isMac && !siyuanDrawsControls ? "hidden" : undefined,
-    trafficLightPosition: isMac && !siyuanDrawsControls ? { x: 14, y: 14 } : undefined,
+    frame: true,
+    titleBarStyle: "hidden",
+    trafficLightPosition: isMac ? { x: 14, y: 14 } : undefined,
     icon: path.join(__dirname, "assets", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -134,17 +131,47 @@ function buildTray() {
   }
   const nodes = store.listNodes();
   const activeId = store.getActiveId();
+  // Push a command to the renderer; the renderer owns node state and opens
+  // the matching overlay (SettingsModal / RecentDocsPanel).
+  const send = (channel, arg) => {
+    if (mainWindow && mainWindow.webContents) {
+      mainWindow.webContents.send(channel, arg);
+    }
+  };
   const items = [
     { label: "SiYuan Desktop", enabled: false },
     { type: "separator" },
+    {
+      label: "添加节点",
+      click: () => send("open-settings", null),
+    },
     ...nodes.map((n) => ({
       label: (n.id === activeId ? "● " : "   ") + n.name,
       click: () =>
         setActiveNode(n.id).catch((e) => log("switch failed:", e.message)),
+      submenu: [
+        { label: "编辑", click: () => send("open-settings", n.id) },
+        { label: "删除", click: () => send("delete-node", n.id) },
+      ],
     })),
   ];
   if (nodes.length) items.push({ type: "separator" });
   items.push(
+    {
+      label: "最近文档",
+      click: () => send("open-recent"),
+    },
+    {
+      label: "开机自启",
+      type: "checkbox",
+      checked: _autostartEnabled,
+      click: () => {
+        _autostartEnabled = !_autostartEnabled;
+        if (_autostartEnabled) autoLauncher.enable().catch(() => {});
+        else autoLauncher.disable().catch(() => {});
+        buildTray();
+      },
+    },
     {
       label: "显示 / 隐藏窗口",
       click: () => {
@@ -226,12 +253,6 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle("window_action", (_e, action) => {
-    if (!mainWindow) return;
-    if (action === "minimize") mainWindow.minimize();
-    else if (action === "close") mainWindow.hide();
-  });
-
   ipcMain.handle("copy_text", (_e, text) => {
     clipboard.writeText(text || "");
   });
@@ -278,12 +299,30 @@ function registerIpc() {
     }
   });
 
-  // --- SiYuan's own titlebar window controls (Goal 3) ---------------------
-  // SiYuan's desktop UI sends these via ipcRenderer.send(Constants.SIYUAN_CMD,
-  // cmd). We map them onto our single window. `close` hides to tray to match
+  // --- SiYuan's own window controls (iframe UI) ---------------------------
+  // SiYuan's desktop UI (loaded in the iframe) sends these via
+  // ipcRenderer.send(Constants.SIYUAN_CMD, cmd) — mirroring its own desktop
+  // build. We map them onto our single window. `close` hides to tray to match
   // the existing close behaviour; `siyuan-first-quit` is its desktop close path.
-  ipcMain.on("siyuan-cmd", (_e, cmd) => {
+  ipcMain.on("siyuan-cmd", (event, data) => {
     if (!mainWindow) return;
+    // SiYuan sends either a bare string ("minimize") or an object
+    // { cmd, ... } (e.g. { cmd:"setTrafficLightPosition", zoom, position }).
+    // Normalize so both forms work.
+    const cmd = typeof data === "string" ? data : data && data.cmd;
+    if (cmd === "setTrafficLightPosition") {
+      // Move the native macOS traffic lights so they track SiYuan's UI zoom /
+      // toolbar state. See SiYuan app/src/layout/topBar.ts sendTrafficLightPosition:
+      // it posts a SIZE_ZOOM-mapped position whenever zoom or the toolbar toggle
+      // changes. The window.html sub-window special-case (+5*zoom) from SiYuan
+      // does not apply here because the wrapper loads SiYuan's main app, not
+      // window.html.
+      const pos = data && data.position;
+      if (pos && typeof mainWindow.setWindowButtonPosition === "function") {
+        mainWindow.setWindowButtonPosition(pos);
+      }
+      return;
+    }
     if (cmd === "minimize") {
       mainWindow.minimize();
     } else if (cmd === "maximize") {
@@ -309,6 +348,12 @@ app.whenReady().then(async () => {
     name: "SiYuan Desktop",
     path: process.execPath,
   });
+  autoLauncher
+    .isEnabled()
+    .then((v) => {
+      _autostartEnabled = !!v;
+    })
+    .catch(() => {});
   proxy = await startProxy(log);
   registerIpc();
   createWindow();
