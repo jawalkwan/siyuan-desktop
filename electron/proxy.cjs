@@ -4,7 +4,7 @@
 //
 // New: it also injects a small bootstrap into SiYuan's HTML so the iframe can
 //   (1) learn the CLIENT platform (Goal 1) and
-//   (2) host an in-SiYuan node switcher wired to our main process (Goal 2).
+//   (2) inject a node-management entry into SiYuan's left dock (Goal 2).
 // To keep response rewriting safe we force upstream responses to be sent
 // uncompressed (Accept-Encoding: identity) so the HTML/JSON bodies are plain
 // text we can tail-modify.
@@ -92,108 +92,73 @@ function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH) {
     }
   } catch (e) {}
 
-  // --- Goal 2: a floating node switcher living inside SiYuan. ---
+  // --- Goal 2: a node-management entry injected into SiYuan's LEFT DOCK. ---
+  // We add a `dock__item` (styled like SiYuan's own dock icons) to `#dockLeft`
+  // so the user can open the node manager from inside SiYuan. Clicking it asks
+  // our main process to open the node-management popup in the wrapper layer.
+  // This replaces the old bottom-right floating switcher.
   if (!ENABLE_NODE_SWITCH) return;
   try {
     var electron = require("electron");
     var ipc = electron && electron.ipcRenderer;
     if (!ipc) return;
 
-    function byId(id) { return document.getElementById(id); }
+    // Inject (or re-inject) our dock icon among SiYuan's own dock items.
+    function ensureDockItem() {
+      var dock = document.getElementById("dockLeft");
+      if (!dock) return false; // dock not built yet
+      if (document.getElementById("siyuan-desktop-dock")) return true; // already there
 
-    function ensureUI() {
-      if (byId("siyuan-desktop-switch")) return;
-      var style = document.createElement("style");
-      style.textContent = [
-        "#siyuan-desktop-switch{position:fixed;right:16px;bottom:16px;z-index:2147483647;font:13px/1.4 -apple-system,'Segoe UI',Roboto,sans-serif;}",
-        "#sds-fab{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#fff;color:#333;box-shadow:0 2px 10px rgba(0,0,0,.18);cursor:pointer;user-select:none;border:1px solid rgba(0,0,0,.08);}",
-        "#sds-fab:hover{background:#f5f5f5;}",
-        "#sds-menu{position:absolute;right:0;bottom:42px;min-width:230px;max-height:320px;overflow:auto;background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;display:none;}",
-        "#sds-menu.open{display:block;}",
-        "#sds-menu .sds-item{padding:8px 10px;border-radius:7px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;}",
-        "#sds-menu .sds-item:hover{background:#f0f0f0;}",
-        "#sds-menu .sds-active{background:#eaf2ff;}",
-        "#sds-menu .sds-left{overflow:hidden;}",
-        "#sds-menu .sds-name{font-weight:500;color:#222;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
-        "#sds-menu .sds-url{font-size:11px;color:#999;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;}",
-        "#sds-dot{width:8px;height:8px;border-radius:50%;background:#cfcfcf;flex:0 0 auto;}",
-        "#sds-dot.on{background:#3a7afe;}",
-      ].join("");
-      document.head.appendChild(style);
+      // SiYuan's left dock has two `.dock__items` groups: a top group and a
+      // bottom group. We target the bottom group (the second one).
+      var groups = dock.querySelectorAll(".dock__items");
+      var items = groups.length > 1 ? groups[groups.length - 1] : groups[0] || dock;
+      var item = document.createElement("div");
+      item.id = "siyuan-desktop-dock";
+      // Mirror SiYuan's dock item markup so it inherits the same styling.
+      item.className = "dock__item b3-tooltips b3-tooltips__e";
+      item.setAttribute("data-type", "siyuanDesktopNodes");
+      item.setAttribute("aria-label", "节点管理");
+      item.innerHTML =
+        '<svg class="svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">' +
+        '<rect x="3" y="4" width="18" height="6.5" rx="2"></rect>' +
+        '<rect x="3" y="13.5" width="18" height="6.5" rx="2"></rect>' +
+        '<circle cx="7" cy="7.25" r="1.1" fill="var(--b3-theme-background, #fff)"></circle>' +
+        '<circle cx="7" cy="16.75" r="1.1" fill="var(--b3-theme-background, #fff)"></circle>' +
+        "</svg>";
 
-      var wrap = document.createElement("div");
-      wrap.id = "siyuan-desktop-switch";
-      wrap.innerHTML =
-        '<div id="sds-menu"></div>' +
-        '<div id="sds-fab"><span id="sds-dot"></span><span>节点</span></div>';
-      document.body.appendChild(wrap);
+      // Place it as the first item of the bottom group.
+      items.insertBefore(item, items.firstChild);
+      return true;
+    }
 
-      var fab = byId("sds-fab");
-      var menu = byId("sds-menu");
-      fab.addEventListener("click", function (e) {
+    // Intercept clicks on our dock icon as early as possible (document capture)
+    // so SiYuan's own dock handlers never treat our unknown data-type as a
+    // panel toggle.
+    document.addEventListener(
+      "click",
+      function (e) {
+        var t = e.target;
+        var hit = t && t.closest ? t.closest("#siyuan-desktop-dock") : null;
+        if (!hit) return;
         e.stopPropagation();
-        if (menu.classList.contains("open")) { menu.classList.remove("open"); return; }
-        renderMenu();
-        menu.classList.add("open");
-      });
-      document.addEventListener("click", function () { menu.classList.remove("open"); });
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        try {
+          ipc.send("open_node_manager");
+        } catch (err) {
+          console.error("[siyuan-desktop] open_node_manager failed", err);
+        }
+      },
+      true
+    );
 
-      function renderMenu() {
-        ipc.invoke("get_active_node_id").then(function (activeId) {
-          ipc.invoke("list_nodes").then(function (nodes) {
-            nodes = nodes || [];
-            menu.innerHTML = "";
-            if (!nodes.length) {
-              var empty = document.createElement("div");
-              empty.className = "sds-item";
-              empty.textContent = "尚未配置节点";
-              menu.appendChild(empty);
-              return;
-            }
-            nodes.forEach(function (n) {
-              var item = document.createElement("div");
-              item.className = "sds-item" + (n.id === activeId ? " sds-active" : "");
-              var left = document.createElement("div");
-              left.className = "sds-left";
-              var name = document.createElement("div");
-              name.className = "sds-name";
-              name.textContent = n.name || n.url;
-              var url = document.createElement("div");
-              url.className = "sds-url";
-              url.textContent = n.url;
-              left.appendChild(name); left.appendChild(url);
-              var dot = document.createElement("span");
-              dot.className = "sds-dot" + (n.id === activeId ? " on" : "");
-              item.appendChild(left); item.appendChild(dot);
-              item.addEventListener("click", function (ev) {
-                ev.stopPropagation();
-                menu.classList.remove("open");
-                if (n.id === activeId) return;
-                ipc.invoke("set_active_node", n.id).then(function () {
-                  window.location.reload();
-                }).catch(function (err) {
-                  console.error("[siyuan-desktop] switch failed", err);
-                });
-              });
-              menu.appendChild(item);
-            });
-          }).catch(function () {});
-        }).catch(function () {});
-      }
+    // (Re)inject if SiYuan builds the dock late or rebuilds it on layout change.
+    function tick() {
+      ensureDockItem();
     }
-
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", ensureUI);
-    } else {
-      ensureUI();
-    }
-    // Guard against SiYuan's SPA re-renders wiping the widget.
-    try {
-      var mo = new MutationObserver(function () {
-        if (!byId("siyuan-desktop-switch")) ensureUI();
-      });
-      mo.observe(document.body, { childList: true });
-    } catch (e) {}
+    tick();
+    setInterval(tick, 1000);
   } catch (e) {}
 }
 

@@ -83,14 +83,14 @@ export function onSwitchNode(cb: (id: string) => void): Promise<() => void> {
 }
 
 // Tray menu → renderer overlays. The main process pushes these events; the
-// renderer opens the matching UI (SettingsModal / RecentDocsPanel / delete).
-export function onOpenSettings(cb: (nodeId: string | null) => void): Promise<() => void> {
+// renderer opens the matching UI (NodeManagerModal / RecentDocsPanel / delete).
+export function onOpenNodeManager(cb: (nodeId: string | null) => void): Promise<() => void> {
   return new Promise((resolve) => {
     if (!w.electronAPI) {
       resolve(() => {});
       return;
     }
-    const off = w.electronAPI.onOpenSettings(cb);
+    const off = w.electronAPI.onOpenNodeManager(cb);
     resolve(() => off());
   });
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   onSwitchNode,
-  onOpenSettings,
+  onOpenNodeManager,
   onOpenRecent,
   onDeleteNode,
   copyText,
@@ -11,7 +11,7 @@ import {
   type RecentDoc,
 } from "./electron-api";
 import { SwitchPalette } from "./components/SwitchPalette";
-import { SettingsModal } from "./components/SettingsModal";
+import { NodeManagerModal } from "./components/NodeManagerModal";
 import { RecentDocsPanel } from "./components/RecentDocsPanel";
 
 export default function App() {
@@ -22,8 +22,8 @@ export default function App() {
   const [recentDocs, setRecentDocs] = useState<RecentDoc[]>([]);
   const [showRecent, setShowRecent] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const [settingsNode, setSettingsNode] = useState<NodePublic | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [nodeManagerOpen, setNodeManagerOpen] = useState(false);
+  const [nodeManagerEditId, setNodeManagerEditId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -71,13 +71,12 @@ export default function App() {
     [reloadFrame, fetchRecent, showToast]
   );
 
-  // The wrapper no longer draws any chrome — node management lives in the
-  // system tray. These handlers open the matching overlay so the renderer
-  // stays the single source of truth for node state.
-  const openSettings = (node: NodePublic | null) => {
-    setSettingsNode(node);
-    setSettingsOpen(true);
-  };
+  // Node management is opened from SiYuan's left-dock icon (injected) or the
+  // system tray. editNodeId selects a node to edit; null means the "add" form.
+  const openNodeManager = useCallback((editNodeId: string | null = null) => {
+    setNodeManagerEditId(editNodeId);
+    setNodeManagerOpen(true);
+  }, []);
 
   const toggleRecent = async () => {
     if (!showRecent) await fetchRecent();
@@ -99,7 +98,7 @@ export default function App() {
     const saved = await api.upsertNode(input);
     await refreshNodes();
     await api.refreshTray();
-    setSettingsOpen(false);
+    setNodeManagerOpen(false);
     showToast(input.id ? "节点已更新" : "节点已添加");
     if (!input.id) {
       await selectNode(saved.id);
@@ -143,13 +142,10 @@ export default function App() {
     };
   }, [reloadFrame, refreshNodes, fetchRecent]);
 
-  // React to tray menu actions (add/edit/delete node, open recent docs).
+  // React to tray menu / dock-icon actions that open the node manager.
   useEffect(() => {
     const offs = [
-      onOpenSettings((nodeId) => {
-        const node = nodes.find((n) => n.id === nodeId) || null;
-        openSettings(node);
-      }),
+      onOpenNodeManager((nodeId) => openNodeManager(nodeId ?? null)),
       onOpenRecent(() => toggleRecent()),
       onDeleteNode((id) => handleDeleteNode(id)),
     ];
@@ -157,7 +153,7 @@ export default function App() {
       offs.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, toggleRecent, handleDeleteNode, openSettings]);
+  }, [toggleRecent, handleDeleteNode, openNodeManager]);
 
   // Global Cmd/Ctrl+K to open the switch palette.
   useEffect(() => {
@@ -179,7 +175,7 @@ export default function App() {
           {!loading && !activeId && (
             <div className="placeholder">
               <p>尚未选择思源节点</p>
-              <button className="primary" onClick={() => openSettings(null)}>
+              <button className="primary" onClick={() => openNodeManager(null)}>
                 添加第一个节点
               </button>
             </div>
@@ -215,11 +211,18 @@ export default function App() {
         />
       )}
 
-      {settingsOpen && (
-        <SettingsModal
-          node={settingsNode}
-          onClose={() => setSettingsOpen(false)}
+      {nodeManagerOpen && (
+        <NodeManagerModal
+          nodes={nodes}
+          activeId={activeId}
+          editNodeId={nodeManagerEditId}
+          onClose={() => setNodeManagerOpen(false)}
+          onSelect={(id) => {
+            selectNode(id);
+            setNodeManagerOpen(false);
+          }}
           onSave={handleSaveNode}
+          onDelete={handleDeleteNode}
           onTest={handleTest}
         />
       )}

@@ -132,7 +132,7 @@ function buildTray() {
   const nodes = store.listNodes();
   const activeId = store.getActiveId();
   // Push a command to the renderer; the renderer owns node state and opens
-  // the matching overlay (SettingsModal / RecentDocsPanel).
+  // the matching overlay (NodeManagerModal / RecentDocsPanel).
   const send = (channel, arg) => {
     if (mainWindow && mainWindow.webContents) {
       mainWindow.webContents.send(channel, arg);
@@ -143,14 +143,14 @@ function buildTray() {
     { type: "separator" },
     {
       label: "添加节点",
-      click: () => send("open-settings", null),
+      click: () => send("open-node-manager", null),
     },
     ...nodes.map((n) => ({
       label: (n.id === activeId ? "● " : "   ") + n.name,
       click: () =>
         setActiveNode(n.id).catch((e) => log("switch failed:", e.message)),
       submenu: [
-        { label: "编辑", click: () => send("open-settings", n.id) },
+        { label: "编辑", click: () => send("open-node-manager", n.id) },
         { label: "删除", click: () => send("delete-node", n.id) },
       ],
     })),
@@ -339,6 +339,16 @@ function registerIpc() {
 
   ipcMain.on("siyuan-first-quit", () => {
     if (mainWindow) mainWindow.hide();
+  });
+
+  // --- Dock icon (injected into SiYuan's left dock) → open node manager ------
+  // The injected dock item lives inside SiYuan's iframe, so its ipcRenderer can
+  // only reach the main process. We forward the request to the renderer, which
+  // owns the node-management popup.
+  ipcMain.on("open_node_manager", () => {
+    if (mainWindow && mainWindow.webContents) {
+      mainWindow.webContents.send("open-node-manager");
+    }
   });
 }
 

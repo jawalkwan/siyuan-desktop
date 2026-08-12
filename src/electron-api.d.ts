@@ -3,7 +3,7 @@ interface ElectronAPI {
   platform: string;
   invoke: (cmd: string, args?: any) => Promise<any>;
   onSwitchNode: (cb: (id: string) => void) => () => void;
-  onOpenSettings: (cb: (nodeId: string | null) => void) => () => void;
+  onOpenNodeManager: (cb: (nodeId: string | null) => void) => () => void;
   onOpenRecent: (cb: () => void) => () => void;
   onDeleteNode: (cb: (id: string) => void) => () => void;
   copyText: (text: string) => Promise<void>;

@@ -22,10 +22,10 @@ window.electronAPI = {
     return () => ipcRenderer.removeListener("switch-node", listener);
   },
   copyText: (text) => ipcRenderer.invoke("copy_text", text),
-  onOpenSettings: (cb) => {
-    const listener = (_e, nodeId) => cb(nodeId);
-    ipcRenderer.on("open-settings", listener);
-    return () => ipcRenderer.removeListener("open-settings", listener);
+  onOpenNodeManager: (cb) => {
+    const listener = (_e, nodeId) => cb(nodeId == null ? null : nodeId);
+    ipcRenderer.on("open-node-manager", listener);
+    return () => ipcRenderer.removeListener("open-node-manager", listener);
   },
   onOpenRecent: (cb) => {
     const listener = () => cb();

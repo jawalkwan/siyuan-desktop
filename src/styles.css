@@ -329,3 +329,112 @@ body {
    space for the traffic lights via its --b3-toolbar-left-mac rule. We must
    NOT add top padding here — that would leave a gap above SiYuan. */
 
+/* ---------- node manager modal (dock icon entry point) ---------- */
+.nm-modal {
+  width: 460px;
+  max-width: 94vw;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+.nm-modal .modal-title {
+  position: relative;
+  margin-bottom: 12px;
+}
+.nm-x {
+  position: absolute;
+  right: 0;
+  top: 0;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--muted);
+  padding: 0;
+}
+.nm-x:hover {
+  color: var(--text);
+}
+.nm-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  max-height: 52vh;
+}
+.nm-empty {
+  padding: 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.nm-row:hover {
+  background: #f3f5f7;
+}
+.nm-row.active {
+  background: #e7f4f1;
+}
+.nm-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+.nm-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nm-url {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nm-badge {
+  font-size: 10px;
+  background: var(--accent);
+  color: #fff;
+  padding: 1px 7px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+.nm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.nm-btn {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text);
+  white-space: nowrap;
+}
+.nm-btn:hover {
+  background: #f0f2f5;
+}
+.nm-btn.danger {
+  color: var(--danger);
+  border-color: #f0d4d2;
+}
+.nm-btn.danger:hover {
+  background: #fdecea;
+}
+
