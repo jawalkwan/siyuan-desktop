@@ -1,16 +1,34 @@
 # SiYuan Desktop
 
-局域网内自托管 [SiYuan Note](https://b3log.org/siyuan/)（思源笔记）的多节点桌面客户端。
-在一个窗口里管理多台 SiYuan 服务实例，支持一键切换、健康检查、最近文档面板与系统托盘。
+> 局域网内自托管 [SiYuan Note](https://b3log.org/siyuan/)（思源笔记）的多节点桌面客户端 —— 基于 Electron + Chromium，支持一键切换多实例、打开即解锁与系统托盘管理。
 
-基于 **Electron（内置 Chromium）** 构建，macOS / Windows 一致运行官方桌面版 Web UI，兼容性最佳。
+[![Electron](https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](https://github.com/jawalkwan/siyuan-desktop)
+[![License](https://img.shields.io/badge/license-Proprietary-blue)]()
+
+在一个窗口里管理多台 SiYuan 服务实例，支持一键切换、健康检查、最近文档面板与系统托盘。基于 **Electron（内置 Chromium）** 构建，macOS / Windows 一致运行官方桌面版 Web UI，兼容性最佳。
 
 ---
 
-## 特性
+## 📑 目录
+
+- [✨ 特性](#-特性)
+- [🏗️ 架构](#️-架构)
+- [🧰 技术栈](#-技术栈)
+- [📂 目录结构](#-目录结构)
+- [🚀 快速开始](#-快速开始)
+- [➕ 添加 / 管理节点](#-添加--管理节点)
+- [🔐 平台说明与安全](#-平台说明与安全)
+- [📜 常用脚本](#-常用脚本)
+- [📄 许可证](#-许可证)
+
+---
+
+## ✨ 特性
 
 - **多节点管理**：在同一客户端中登记任意数量的自托管 SiYuan 实例（局域网 / 远程均可）。
-- **快速切换**：通过侧边栏、命令面板（Ctrl/Cmd+K）或系统托盘菜单，一键切换当前节点，WebView 自动重载。
+- **快速切换**：通过命令面板（Ctrl/Cmd+K）或系统托盘菜单，一键切换当前节点，WebView 自动重载。
 - **打开即解锁**：自动注入凭证，绕过思源锁屏。支持两种认证模式：
   - `token`：注入 `Authorization: Token <token>`，内核直接授予管理员，**跳过锁屏**。
   - `authCode`：懒加载 `POST /api/system/loginAuth` 获取 `siyuan` cookie 并缓存复用。
@@ -22,7 +40,7 @@
 
 ---
 
-## 架构
+## 🏗️ 架构
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -60,7 +78,7 @@
 
 ---
 
-## 技术栈
+## 🧰 技术栈
 
 - **运行时**：Electron 33（Chromium WebView）
 - **前端**：React 18 + TypeScript + Vite 5
@@ -69,7 +87,7 @@
 
 ---
 
-## 目录结构
+## 📂 目录结构
 
 ```
 siyuan-desktop/
@@ -94,7 +112,7 @@ siyuan-desktop/
 
 ---
 
-## 快速开始
+## 🚀 快速开始
 
 ### 前置要求
 
@@ -140,17 +158,7 @@ npm start
 
 ---
 
-## 环境变量
-
-| 变量 | 说明 |
-| --- | --- |
-| `ELECTRON_DEV=1` | 开发模式（加载 Vite dev server，而非 `dist/`）。 |
-
-> 窗口控件由操作系统原生提供，wrapper 不再自绘标题栏：macOS 使用原生红绿灯（左上），Windows 使用原生最小化/最大化/关闭（右上）。承载思源 UI 的 iframe 内部仍由思源自绘并接管其控件（`siyuan-cmd` 桥接）。节点管理入口（添加/切换/最近文档）位于左侧栏。
-
----
-
-## 添加 / 管理节点
+## ➕ 添加 / 管理节点
 
 在应用内「设置」中添加节点：
 
@@ -165,7 +173,7 @@ npm start
 
 ---
 
-## 平台说明与安全
+## 🔐 平台说明与安全
 
 - **macOS / Windows 一致**：均使用 Electron 内置 Chromium 渲染思源官方桌面 UI。
 - **iframe 必须跑桌面模式（带 Node）**：思源内核 UI 启动阶段会 `require('electron')`，
@@ -173,9 +181,11 @@ npm start
 - **自签名证书**：代理对 HTTPS 节点使用 `rejectUnauthorized:false`，兼容自签名证书。
 - **凭证保护**：Token / 授权码不写入 `nodes.json`，仅存系统钥匙串。
 
+> 窗口控件由操作系统原生提供，wrapper 不再自绘标题栏：macOS 使用原生红绿灯（左上），Windows 使用原生最小化/最大化/关闭（右上）。承载思源 UI 的 iframe 内部仍由思源自绘并接管其控件（`siyuan-cmd` 桥接）。节点管理入口（添加/切换/最近文档）位于左侧栏。
+
 ---
 
-## 常用脚本
+## 📜 常用脚本
 
 | 命令 | 作用 |
 | --- | --- |
@@ -187,6 +197,6 @@ npm start
 
 ---
 
-## 许可证
+## 📄 许可证
 
-私有项目。
+私有项目，保留所有权利。
