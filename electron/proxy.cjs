@@ -52,7 +52,7 @@ const ENABLE_NODE_SWITCH = process.env.SIYUAN_INJECT_NODE_SWITCH !== "0";
 // Runs INSIDE SiYuan's iframe. The iframe has Node access (nodeIntegrationIn-
 // SubFrames + contextIsolation:false), so require('electron') works and we can
 // talk to our main process over ipcRenderer directly.
-function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH) {
+function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH, AUTH_RESOLVED) {
   "use strict";
   try { window.__SIYUAN_CLIENT__ = CLIENT; } catch (e) {}
 
@@ -82,6 +82,15 @@ function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH) {
                   // otherwise a kernel in docker/ios/etc. reports its container
                   // type and the macOS traffic lights never appear.
                   data.data.conf.system.container = "";
+                  // Hide the access-auth-code lock screen: the wrapper already
+                  // holds a valid credential (siyuan cookie / API token), so the
+                  // kernel's CheckAuth passes on every request — the UI must not
+                  // render the lock screen. Without a credential we leave it so
+                  // the user can unlock manually.
+                  if (AUTH_RESOLVED && data.data.conf.system.accessAuthCode !== undefined) {
+                    console.log("[siyuan-desktop][iframe] getConf accessAuthCode cleared (credential held)");
+                    data.data.conf.system.accessAuthCode = "";
+                  }
                 }
               } catch (e) {}
               try {
@@ -333,10 +342,28 @@ function startProxy(logger) {
     proxy.ws(req, socket, head, { target: upstream.wsBase });
   });
 
+  // True when we hold a working credential for the active node: a resolved
+  // siyuan session cookie (authCode mode) OR an API token (token mode). In that
+  // case SiYuan's lock screen (access auth code) should never appear — we
+  // already satisfy the kernel's CheckAuth on every request, so we hide the
+  // config flag that makes the UI render the lock screen. With no credential we
+  // leave the flag intact so the UI still prompts the user to unlock manually.
+  const authResolved = () =>
+    !!(upstream && (upstream.cookie || upstream.authHeader));
+
   // Inject the bootstrap into SiYuan's HTML document.
   function injectHtml(html) {
     const cfg = JSON.stringify(CLIENT_INFO);
-    const src = "(" + injectedBootstrap.toString() + ")(" + cfg + "," + ENABLE_NODE_SWITCH + ");";
+    const src =
+      "(" +
+      injectedBootstrap.toString() +
+      ")(" +
+      cfg +
+      "," +
+      ENABLE_NODE_SWITCH +
+      "," +
+      authResolved() +
+      ");";
     const tag = "<script>" + src + "</script>";
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + tag);
     if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, tag + "</head>");
@@ -362,6 +389,13 @@ function startProxy(logger) {
         // Force getBackend() to the `os` branch so a kernel in docker/ios/...
         // does not report its container type instead of the client os.
         data.data.conf.system.container = "";
+        // Hide the access-auth-code lock screen when we hold a working
+        // credential: the kernel's CheckAuth already passes on every request,
+        // so the UI must not render the lock screen. See injectedBootstrap().
+        if (authResolved() && data.data.conf.system.accessAuthCode !== undefined) {
+          data.data.conf.system.accessAuthCode = "";
+          logger && logger("[auth][getConf] accessAuthCode cleared (credential held)");
+        }
         logger && logger("[platform][getConf] kernel system.os=" + origOs +
           " -> client os=" + CLIENT_INFO.os + " (container cleared)");
       }

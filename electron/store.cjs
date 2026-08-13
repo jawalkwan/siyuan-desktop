@@ -244,8 +244,17 @@ class Store {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ authCode: secret, rememberMe: true }),
       });
-      const sc = res.headers.get("set-cookie");
-      return sc ? sc.split(";")[0] : "";
+      // node-fetch exposes multi-value Set-Cookie via raw()["set-cookie"]; fall
+      // back to get() for single-value responses. We specifically want the
+      // session cookie named "siyuan".
+      const raw =
+        (typeof res.headers.raw === "function" && res.headers.raw()["set-cookie"]) ||
+        (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : []);
+      for (const c of raw) {
+        const name = c.split("=")[0].trim();
+        if (name === "siyuan") return c.split(";")[0];
+      }
+      return "";
     } catch (_) {
       return "";
     }
