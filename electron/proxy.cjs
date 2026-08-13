@@ -11,6 +11,12 @@
 const http = require("http");
 const httpProxy = require("http-proxy");
 const os = require("os");
+const {
+  renderOfflinePage,
+  renderNoNodePage,
+  renderOfflineJson,
+  diagnose,
+} = require("./status-page.cjs");
 
 const STRIP_RES_HEADERS = [
   "content-security-policy",
@@ -238,22 +244,82 @@ function startProxy(logger) {
     });
   });
 
+  // A failed request is either the iframe's top-level navigation (serve the
+  // interstitial page) or one of SiYuan's own API calls (serve SiYuan's
+  // {code,msg,data} envelope, so its UI shows a normal error instead of trying
+  // to parse an HTML document).
+  const wantsHtml = (req) => {
+    const url = (req && req.url) || "";
+    if (url.indexOf("/api/") === 0) return false;
+    const accept =
+      ((req && req.headers && req.headers.accept) || "").toLowerCase();
+    return accept.indexOf("text/html") !== -1;
+  };
+
+  // The interstitial must never be cached, or a recovered node would keep
+  // showing the failure page.
+  const noStore = (contentType) => ({
+    "Content-Type": contentType,
+    "Cache-Control": "no-store, must-revalidate",
+    Pragma: "no-cache",
+  });
+
   proxy.on("error", (err, req, res) => {
-    logger && logger("proxy error: " + err.message);
-    if (res && typeof res.writeHead === "function" && !res.headersSent) {
-      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("SiYuan 节点连接失败，请检查节点是否在线。");
-    } else if (res && res.socket) {
+    const d = diagnose(err);
+    logger &&
+      logger(
+        "proxy error: " +
+          d.reason +
+          (d.code ? " [" + d.code + "]" : "") +
+          " — " +
+          ((req && req.method) || "?") +
+          " " +
+          ((req && req.url) || "?")
+      );
+
+    // WebSocket upgrades hand us a raw socket, not a ServerResponse.
+    if (!res || typeof res.writeHead !== "function") {
+      if (res && res.socket) {
+        try {
+          res.socket.destroy();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (res.headersSent) {
       try {
-        res.socket.destroy();
+        res.end();
       } catch (_) {}
+      return;
+    }
+
+    if (wantsHtml(req)) {
+      res.writeHead(502, noStore("text/html; charset=utf-8"));
+      res.end(
+        renderOfflinePage({
+          error: err,
+          nodeName: upstream && upstream.name,
+          nodeUrl: upstream && upstream.base,
+          nodeId: upstream && upstream.id,
+        })
+      );
+    } else {
+      res.writeHead(502, noStore("application/json; charset=utf-8"));
+      res.end(renderOfflineJson(err));
     }
   });
 
   const server = http.createServer((req, res) => {
     if (!upstream) {
-      res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("尚未选择 SiYuan 节点");
+      if (wantsHtml(req)) {
+        res.writeHead(503, noStore("text/html; charset=utf-8"));
+        res.end(renderNoNodePage());
+      } else {
+        res.writeHead(503, noStore("application/json; charset=utf-8"));
+        res.end(
+          JSON.stringify({ code: -1, msg: "尚未选择思源节点", data: null })
+        );
+      }
       return;
     }
     proxy.web(req, res, { target: upstream.base });

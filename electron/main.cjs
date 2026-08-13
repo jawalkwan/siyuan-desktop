@@ -114,7 +114,16 @@ async function setActiveNode(id) {
   } else if (node.auth_mode === "authCode" && secret) {
     cookie = await store.resolveCookie(base, secret);
   }
-  proxy.setActiveUpstream({ base, wsBase: toWs(base), authHeader, cookie });
+  // id/name ride along so the proxy's connection-failure page can name the node
+  // that went offline (and deep-link into its settings).
+  proxy.setActiveUpstream({
+    id: node.id,
+    name: node.name,
+    base,
+    wsBase: toWs(base),
+    authHeader,
+    cookie,
+  });
   store.setActiveId(id);
   buildTray();
   if (mainWindow) mainWindow.webContents.send("switch-node", id);
@@ -345,15 +354,22 @@ function registerIpc() {
     if (mainWindow) mainWindow.hide();
   });
 
-  // --- Dock icon (injected into SiYuan's left dock) → open node manager ------
-  // The injected dock item lives inside SiYuan's iframe, so its ipcRenderer can
-  // only reach the main process. We forward the request to the renderer, which
-  // owns the node-management popup.
-  ipcMain.on("open_node_manager", () => {
+  // --- Requests coming FROM inside the SiYuan iframe -------------------------
+  // Two senders live in that frame: the injected dock item (see proxy.cjs) and
+  // the connection-failure interstitial (see status-page.cjs). Both can only
+  // reach the main process, so we forward to the renderer, which owns the
+  // overlays and the iframe element.
+  const toRenderer = (channel, arg) => {
     if (mainWindow && mainWindow.webContents) {
-      mainWindow.webContents.send("open-node-manager");
+      mainWindow.webContents.send(channel, arg);
     }
-  });
+  };
+
+  ipcMain.on("open_node_manager", (_e, nodeId) =>
+    toRenderer("open-node-manager", nodeId == null ? null : nodeId)
+  );
+  ipcMain.on("open_switch_palette", () => toRenderer("open-switch-palette"));
+  ipcMain.on("reload_frame", () => toRenderer("reload-frame"));
 }
 
 // Build a fully-Chinese application menu so the macOS system menu bar reads in

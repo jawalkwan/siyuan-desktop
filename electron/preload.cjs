@@ -37,4 +37,16 @@ window.electronAPI = {
     ipcRenderer.on("delete-node", listener);
     return () => ipcRenderer.removeListener("delete-node", listener);
   },
+  // Pushed by main when the SiYuan iframe (dock item or the connection-failure
+  // interstitial) asks for the node switcher / a fresh iframe load.
+  onOpenSwitchPalette: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("open-switch-palette", listener);
+    return () => ipcRenderer.removeListener("open-switch-palette", listener);
+  },
+  onReloadFrame: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("reload-frame", listener);
+    return () => ipcRenderer.removeListener("reload-frame", listener);
+  },
 };

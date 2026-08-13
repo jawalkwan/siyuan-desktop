@@ -6,6 +6,8 @@ interface ElectronAPI {
   onOpenNodeManager: (cb: (nodeId: string | null) => void) => () => void;
   onOpenRecent: (cb: () => void) => () => void;
   onDeleteNode: (cb: (id: string) => void) => () => void;
+  onOpenSwitchPalette: (cb: () => void) => () => void;
+  onReloadFrame: (cb: () => void) => () => void;
   copyText: (text: string) => Promise<void>;
 }
 

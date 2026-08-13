@@ -5,6 +5,8 @@ import {
   onOpenNodeManager,
   onOpenRecent,
   onDeleteNode,
+  onOpenSwitchPalette,
+  onReloadFrame,
   copyText,
   type NodeInput,
   type NodePublic,
@@ -77,6 +79,15 @@ export default function App() {
     setNodeManagerEditId(editNodeId);
     setNodeManagerOpen(true);
   }, []);
+
+  // "切换节点" pressed inside the SiYuan iframe (the proxy's connection-failure
+  // page). With several nodes the quick switcher is the fastest path; with one
+  // or none there is nothing to switch to, so open node management instead so
+  // the user can add a node or fix the address of the one that is offline.
+  const openSwitcher = useCallback(() => {
+    if (nodes.length > 1) setShowPalette(true);
+    else openNodeManager(null);
+  }, [nodes.length, openNodeManager]);
 
   const toggleRecent = async () => {
     if (!showRecent) await fetchRecent();
@@ -154,6 +165,33 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toggleRecent, handleDeleteNode, openNodeManager]);
+
+  // Actions requested from *inside* the SiYuan iframe — currently the proxy's
+  // connection-failure interstitial (electron/status-page.cjs). Its buttons
+  // cannot reach this window directly, so they go through the main process.
+  useEffect(() => {
+    const offs = [
+      onOpenSwitchPalette(() => openSwitcher()),
+      onReloadFrame(() => reloadFrame()),
+    ];
+    // Fallback route: if that frame ever runs without Node access it posts a
+    // message to the wrapper instead of using ipcRenderer.
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { __siyuanDesktop?: string; arg?: unknown } | null;
+      const channel = data && data.__siyuanDesktop;
+      if (!channel) return;
+      if (channel === "reload_frame") reloadFrame();
+      else if (channel === "open_switch_palette") openSwitcher();
+      else if (channel === "open_node_manager") {
+        openNodeManager(typeof data?.arg === "string" ? data.arg : null);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      offs.forEach((p) => p.then((fn) => fn()).catch(() => {}));
+    };
+  }, [openSwitcher, reloadFrame, openNodeManager]);
 
   // Global Cmd/Ctrl+K to open the switch palette.
   useEffect(() => {

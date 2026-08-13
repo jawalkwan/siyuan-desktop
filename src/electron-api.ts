@@ -117,6 +117,32 @@ export function onDeleteNode(cb: (id: string) => void): Promise<() => void> {
   });
 }
 
+// Pushed by main when the SiYuan iframe asks for the node switcher (the
+// connection-failure page's "切换节点" button, or Cmd/Ctrl+K pressed inside it).
+export function onOpenSwitchPalette(cb: () => void): Promise<() => void> {
+  return new Promise((resolve) => {
+    if (!w.electronAPI) {
+      resolve(() => {});
+      return;
+    }
+    const off = w.electronAPI.onOpenSwitchPalette(cb);
+    resolve(() => off());
+  });
+}
+
+// Pushed by main when the iframe asks for a clean reload (the "重新连接" button
+// after the node came back online).
+export function onReloadFrame(cb: () => void): Promise<() => void> {
+  return new Promise((resolve) => {
+    if (!w.electronAPI) {
+      resolve(() => {});
+      return;
+    }
+    const off = w.electronAPI.onReloadFrame(cb);
+    resolve(() => off());
+  });
+}
+
 export function copyText(text: string): Promise<void> {
   if (w.electronAPI?.copyText) return w.electronAPI.copyText(text);
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
