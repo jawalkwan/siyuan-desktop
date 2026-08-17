@@ -9,6 +9,7 @@ const {
   ipcMain,
   clipboard,
   nativeImage,
+  screen,
 } = require("electron");
 const AutoLaunch = require("auto-launch");
 const { startProxy, toWs } = require("./proxy.cjs");
@@ -131,8 +132,13 @@ async function setActiveNode(id) {
 
 function buildTray() {
   if (!tray) {
+    // Pick the icon resolution to match the current display's scale factor, so
+    // the menu-bar tray icon is crisp on Retina (2x) and correct on standard
+    // displays (1x). Files: tray.png (22x22 @1x), tray@2x.png (44x44 @2x).
+    const scale = (screen.getPrimaryDisplay().scaleFactor || 1) >= 2 ? 2 : 1;
+    const trayFile = scale === 2 ? "tray@2x.png" : "tray.png";
     const img = nativeImage.createFromPath(
-      path.join(__dirname, "assets", "tray.png")
+      path.join(__dirname, "assets", trayFile)
     );
     img.setTemplateImage(true);
     tray = new Tray(img);
@@ -475,6 +481,16 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else if (mainWindow) mainWindow.show();
   });
+});
+
+// Make every OS-initiated quit (dock icon right-click "退出", Cmd+Q, system
+// shutdown, ...) actually terminate the app. Electron does NOT set
+// app.isQuiting for the dock "退出" path, so without this the close-to-tray
+// handler below just hides the window and aborts the quit, leaving the app
+// running. `before-quit` fires for all real quit paths but never for a plain
+// window close, so the close-hides-to-tray behaviour is preserved.
+app.on("before-quit", () => {
+  app.isQuiting = true;
 });
 
 // Stay alive in the tray when all windows are closed.
