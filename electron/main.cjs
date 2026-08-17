@@ -220,6 +220,62 @@ function registerIpc() {
   ipcMain.handle("set_active_node", async (_e, id) => setActiveNode(id));
   ipcMain.handle("get_proxy_base", () => `http://127.0.0.1:${proxy.port}`);
 
+  // Returns the RAW access-auth-code for the active node, but ONLY when it is in
+  // authCode mode. Consumed by the iframe auto-unlock (see proxy.cjs) to fill
+  // the lock screen on demand. The secret is read from the system keychain at
+  // call time and is NEVER logged or embedded in any page source. For token
+  // mode (no lock screen) or when no node is active, we return "" so the iframe
+  // simply leaves the lock screen for manual entry.
+  ipcMain.handle("get_active_node_secret", async () => {
+    const id = store.getActiveId();
+    if (!id) {
+      log("[auth][ipc] get_active_node_secret: no active node -> empty");
+      return "";
+    }
+    const node = store.getNode(id);
+    if (!node || node.auth_mode !== "authCode") {
+      log(
+        "[auth][ipc] get_active_node_secret: node=" +
+          id +
+          " mode=" +
+          (node && node.auth_mode) +
+          " (not authCode -> empty)"
+      );
+      return "";
+    }
+    try {
+      const s = (await store.secretGet(id)) || "";
+      log(
+        "[auth][ipc] get_active_node_secret: node=" +
+          id +
+          " mode=authCode hasSecret=" +
+          !!s
+      );
+      if (!s) {
+        // Diagnostic: enumerate the keychain so we can see where (if anywhere)
+        // the credential actually lives on this machine. Account names only;
+        // never log the secret values.
+        try {
+          const inv = await store.debugListKeyring();
+          log(
+            "[auth][ipc] EMPTY secret for activeId=" +
+              id +
+              " | currentSvcAccounts=" +
+              JSON.stringify(inv.current.map((c) => c.account)) +
+              " | legacySvcAccounts=" +
+              JSON.stringify(inv.legacy.map((c) => c.account)) +
+              (inv.error ? " | keytarError=" + inv.error : "")
+          );
+        } catch (e) {
+          log("[auth][ipc] debugListKeyring failed: " + (e && e.message));
+        }
+      }
+      return s;
+    } catch (_) {
+      return "";
+    }
+  });
+
   ipcMain.handle("test_node_connection", async (_e, input) => {
     const base = normalizeUrl(input.url);
     return store.probe(base, input.auth_mode, input.secret || "");
@@ -465,7 +521,46 @@ app.whenReady().then(async () => {
       _autostartEnabled = !!v;
     })
     .catch(() => {});
-  proxy = await startProxy(log);
+  // Proactively refresh the SiYuan session cookie when the kernel rejects our
+  // injected credential with 401 (e.g. the session cookie rotated after a
+  // kernel restart). Only meaningful for authCode mode — token mode cannot be
+  // refreshed (the UI would skip the lock screen anyway). Returns the new
+  // cookie, or null when there is nothing to refresh. The proxy debounces the
+  // calls so a wrong/rotated secret can never cause a tight retry loop.
+  const onUnauthorized = async (base) => {
+    const id = store.getActiveId();
+    if (!id) {
+      log("[auth][401] onUnauthorized: no active node -> skip");
+      return null;
+    }
+    const node = store.getNode(id);
+    if (!node || node.auth_mode !== "authCode") {
+      log(
+        "[auth][401] onUnauthorized: node=" +
+          id +
+          " mode=" +
+          (node && node.auth_mode) +
+          " -> skip"
+      );
+      return null;
+    }
+    try {
+      const secret = await store.secretGet(id);
+      if (!secret) {
+        log("[auth][401] onUnauthorized: no secret stored -> skip");
+        return null;
+      }
+      const cookie = await store.resolveCookie(base, secret);
+      log("[auth][401] onUnauthorized: refreshed=" + !!cookie + " base=" + base);
+      return cookie || null;
+    } catch (e) {
+      log(
+        "[auth][401] onUnauthorized: error " + (e && e.message ? e.message : e)
+      );
+      return null;
+    }
+  };
+  proxy = await startProxy(log, { onUnauthorized });
   registerIpc();
   createWindow();
   buildTray();

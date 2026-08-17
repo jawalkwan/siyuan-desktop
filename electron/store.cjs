@@ -25,6 +25,10 @@ try {
 const KEYRING_SVC = "org.fackyou.sydesktop";
 const KEYRING_SVC_LEGACY = "com.siyuan.desktop";
 
+// Per-node cooldown (ms) for the keychain reconciliation probe, so the 1s
+// lock-screen poll doesn't hammer /api/system/loginAuth with every candidate.
+const _reconcileCooldown = {};
+
 function normalizeUrl(raw) {
   let u = (raw || "").trim();
   if (!u) return "";
@@ -83,11 +87,86 @@ class Store {
   }
 
   async secretGet(id) {
+    // Current service first.
     try {
-      return (await keytar.getPassword(KEYRING_SVC, id)) || "";
-    } catch (_) {
-      return "";
-    }
+      const s = (await keytar.getPassword(KEYRING_SVC, id)) || "";
+      if (s) return s;
+    } catch (_) {}
+    // Fall back to the legacy service name (com.siyuan.desktop). Secrets stored
+    // before the keychain service was renamed may still live there, and the
+    // id-based migrateKeyring() can miss them when a node was re-added under a
+    // fresh id. Opportunistically migrate to the current service for consistency.
+    try {
+      const legacy = (await keytar.getPassword(KEYRING_SVC_LEGACY, id)) || "";
+      if (legacy) {
+        try {
+          await keytar.setPassword(KEYRING_SVC, id, legacy);
+          await keytar.deletePassword(KEYRING_SVC_LEGACY, id);
+        } catch (_) {}
+        return legacy;
+      }
+    } catch (_) {}
+
+    // Reconcile mis-keyed / stale entries for an authCode node. The credential
+    // often lingers under an OLD node id (node re-added -> fresh id). There may
+    // be several distinct candidate secrets in the keychain (old nodes, different
+    // passwords), so we cannot guess by value alone. Instead we PROVE which one
+    // belongs to THIS node: replay each candidate against the node's own kernel
+    // via /api/system/loginAuth; the value that returns a "siyuan" session
+    // cookie is the real one and gets re-keyed to the current id. This never
+    // misattributes one node's secret to another, and only ever submits the
+    // user's own stored secrets to their own node.
+    try {
+      const node = this.getNode(id);
+      if (node && node.auth_mode === "authCode" && node.url) {
+        const now = Date.now();
+        if (!_reconcileCooldown[id] || now - _reconcileCooldown[id] > 15000) {
+          _reconcileCooldown[id] = now;
+          const a = (await keytar.findCredentials(KEYRING_SVC)) || [];
+          const b = (await keytar.findCredentials(KEYRING_SVC_LEGACY)) || [];
+          const cands = Array.from(
+            new Set(
+              a
+                .concat(b)
+                .filter((c) => c.account !== id && c.password)
+                .map((c) => c.password)
+            )
+          );
+          const base = normalizeUrl(node.url);
+          for (const cand of cands) {
+            const cookie = await this._tryLogin(base, cand);
+            if (cookie) {
+              try {
+                await keytar.setPassword(KEYRING_SVC, id, cand);
+              } catch (_) {}
+              return cand;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  // Attempt /api/system/loginAuth with a candidate auth code; return the "siyuan"
+  // session cookie on success, else "". Used by the keychain reconciliation to
+  // prove which stored secret actually unlocks a given node.
+  async _tryLogin(base, secret) {
+    try {
+      const res = await fetch(base + "/api/system/loginAuth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ authCode: secret, rememberMe: true }),
+      });
+      const raw =
+        (typeof res.headers.raw === "function" &&
+          res.headers.raw()["set-cookie"]) ||
+        (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : []);
+      for (const c of raw) {
+        if (c.split("=")[0].trim() === "siyuan") return c.split(";")[0];
+      }
+    } catch (_) {}
+    return "";
   }
 
   async secretSet(id, secret) {
@@ -103,6 +182,25 @@ class Store {
     try {
       await keytar.deletePassword(KEYRING_SVC, id);
     } catch (_) {}
+  }
+
+  // Debug-only: list every keychain account (NOT values) under both the
+  // current and legacy service names. Used to diagnose "secretGet returns
+  // empty yet has_secret is true" — typically the credential is keyed under a
+  // stale node id, or keytar itself is throwing on this machine.
+  async debugListKeyring() {
+    const out = { current: [], legacy: [], error: null };
+    try {
+      out.current = (await keytar.findCredentials(KEYRING_SVC)) || [];
+    } catch (e) {
+      out.error = (out.error ? out.error + " " : "") + "current:" + e.message;
+    }
+    try {
+      out.legacy = (await keytar.findCredentials(KEYRING_SVC_LEGACY)) || [];
+    } catch (e) {
+      out.error = (out.error ? out.error + " " : "") + "legacy:" + e.message;
+    }
+    return out;
   }
 
   // One-time move of secrets stored under the legacy service name

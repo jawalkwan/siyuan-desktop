@@ -49,12 +49,33 @@ const CLIENT_INFO = {
 // Inject the in-SiYuan node switcher? Disable with SIYUAN_INJECT_NODE_SWITCH=0.
 const ENABLE_NODE_SWITCH = process.env.SIYUAN_INJECT_NODE_SWITCH !== "0";
 
+// Auto-fill the access-auth-code lock screen using the credential the wrapper
+// already holds for this node. Disable with SIYUAN_AUTO_UNLOCK=0 (e.g. if you
+// prefer to always unlock manually).
+const AUTO_UNLOCK = process.env.SIYUAN_AUTO_UNLOCK !== "0";
+
 // Runs INSIDE SiYuan's iframe. The iframe has Node access (nodeIntegrationIn-
 // SubFrames + contextIsolation:false), so require('electron') works and we can
 // talk to our main process over ipcRenderer directly.
-function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH, AUTH_RESOLVED) {
+function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH, AUTH_RESOLVED, AUTO_UNLOCK) {
   "use strict";
+  // Debug logger — all auto-unlock diagnostics go through here with a common
+  // prefix so they are easy to spot in the SiYuan iframe's DevTools console.
+  function dbg() {
+    try {
+      var args = ["[siyuan-desktop][auth]"].concat(
+        Array.prototype.slice.call(arguments)
+      );
+      console.log.apply(console, args);
+    } catch (e) {}
+  }
   try { window.__SIYUAN_CLIENT__ = CLIENT; } catch (e) {}
+  dbg(
+    "bootstrap init | CLIENT.os=" + (CLIENT && CLIENT.os) +
+      " | AUTH_RESOLVED=" + AUTH_RESOLVED +
+      " | AUTO_UNLOCK=" + AUTO_UNLOCK +
+      " | frame=" + (typeof location !== "undefined" ? location.href : "?")
+  );
 
   // --- Goal 1: make SiYuan believe it runs on the CLIENT os, not the kernel's
   // server os. SiYuan reads window.siyuan.config.system.os to decide which
@@ -106,6 +127,250 @@ function injectedBootstrap(CLIENT, ENABLE_NODE_SWITCH, AUTH_RESOLVED) {
       };
     }
   } catch (e) {}
+
+  // --- Goal 3 (fallback auto-unlock): when the access-auth-code lock screen
+  // appears despite us holding a credential (e.g. our injected session cookie
+  // was rejected/rotated by the kernel), fill the code and submit it for the
+  // user. The raw code is fetched on demand via IPC (never embedded in page
+  // source, never logged). If SiYuan demands a captcha we bail out immediately
+  // and leave the screen for manual entry, so we never hammer the server with
+  // wrong attempts. Disabled entirely when AUTO_UNLOCK is false. ---
+  if (AUTO_UNLOCK) {
+    try {
+      var electronAuth = require("electron");
+      var ipcAuth = electronAuth && electronAuth.ipcRenderer;
+      if (ipcAuth) {
+        dbg("auto-unlock ENABLED; ipcRenderer obtained");
+        var _authAttempts = 0;
+        var _authMaxAttempts = 3;
+        var _authStopped = false;
+
+        // Dump every input/textarea with its identity — pure debug aid so we can
+        // see SiYuan's REAL lock-screen DOM straight from the DevTools console.
+        function dumpInputs() {
+          try {
+            var ins = document.querySelectorAll("input,textarea");
+            var parts = [];
+            for (var i = 0; i < ins.length; i++) {
+              var el = ins[i];
+              parts.push(
+                "#" + (el.id || "?") +
+                  "|type=" + (el.type || "?") +
+                  "|name=" + (el.name || "") +
+                  "|ph=" + (el.placeholder || "") +
+                  "|cls=" + (el.className || "").toString().slice(0, 48)
+              );
+            }
+            return "[" + parts.join("  ") + "]";
+          } catch (e) {
+            return "(dumpInputs failed: " + e + ")";
+          }
+        }
+
+        // Heuristic: is a lock screen currently shown?
+        function isLikelyLockScreen() {
+          var txt = (document.body && document.body.innerText) || "";
+          var kw = /授权码|访问口令|访问密码|access\s*auth|锁屏|lock/i.test(txt);
+          var pw = !!document.querySelector('input[type="password"]');
+          return kw || pw;
+        }
+
+        // Locate the lock-screen code input. Primary: SiYuan's known ids.
+        // Fallback: any password/text input inside a panel whose text mentions
+        // the auth code. We log what we find so a selector mismatch is visible.
+        function findAuthInput() {
+          var byId =
+            document.getElementById("authcode") ||
+            document.getElementById("authCode");
+          if (byId) {
+            dbg("findAuthInput: matched by id #" + byId.id);
+            return byId;
+          }
+          var all = document.querySelectorAll(
+            'input[type="password"], input[type="text"]'
+          );
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            var root =
+              el.closest(".b3-dialog, .b3-menu, .lock, #lock, .b3-form") ||
+              document.body;
+            if (/授权码|访问口令|访问密码|access\s*auth/i.test(root.innerText || "")) {
+              dbg("findAuthInput: matched input inside auth panel #" + (el.id || "?"));
+              return el;
+            }
+          }
+          dbg("findAuthInput: NO input matched. " + dumpInputs());
+          return null;
+        }
+
+        // SiYuan keeps the #captcha input in the DOM at all times, but it is
+        // hidden (display:none via its parent) until the SERVER demands a
+        // captcha after repeated failed attempts. So mere presence is NOT a
+        // reason to stop — we must check whether it is actually visible/required.
+        // offsetParent === null is the reliable signal for "not rendered" (covers
+        // self or any ancestor display:none); we also guard against visibility:hidden.
+        function captchaVisible() {
+          var cap = document.getElementById("captcha");
+          if (!cap) return false;
+          try {
+            if (cap.offsetParent === null) return false;
+            if (getComputedStyle(cap).visibility === "hidden") return false;
+            return true;
+          } catch (e) {
+            // If we can't determine, be conservative: don't block on mere
+            // presence — let the submit happen; the server will demand a
+            // captcha if truly required and we'll catch it on the next tick.
+            return false;
+          }
+        }
+
+        function findAuthConfirm() {
+          var byId =
+            document.getElementById("authconfirm") ||
+            document.getElementById("authConfirm") ||
+            document.querySelector("button#authconfirm") ||
+            document.querySelector(".b3-dialog__confirm, button.confirm, button.primary");
+          if (byId) {
+            dbg("findAuthConfirm: matched #" + byId.id + "/" + byId.className);
+            return byId;
+          }
+          var btns = document.querySelectorAll("button");
+          for (var i = 0; i < btns.length; i++) {
+            var t = (btns[i].textContent || "").trim();
+            if (/^(确定|登录|解锁|提交|OK|Confirm|Unlock|Login|Submit)$/i.test(t)) {
+              dbg("findAuthConfirm: matched button by text '" + t + "'");
+              return btns[i];
+            }
+          }
+          return null;
+        }
+
+        // Set the value the way SiYuan's (React-style) handlers expect, then
+        // dispatch input/change so the UI registers it.
+        function setNativeValue(el, value) {
+          try {
+            var proto = Object.getPrototypeOf(el);
+            var setter = Object.getOwnPropertyDescriptor(proto, "value");
+            if (setter && setter.set) setter.set.call(el, value);
+            else el.value = value;
+          } catch (e) {
+            el.value = value;
+          }
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        // Submit via the most reliable path SiYuan offers.
+        function submitForm(input) {
+          var confirm = findAuthConfirm();
+          if (confirm) {
+            dbg("submit: click confirm button");
+            confirm.click();
+            return;
+          }
+          var form = input.form || (input.closest ? input.closest("form") : null);
+          if (form && form.requestSubmit) {
+            dbg("submit: form.requestSubmit()");
+            form.requestSubmit();
+            return;
+          }
+          dbg("submit: dispatch Enter keydown on input");
+          ["keydown", "keypress", "keyup"].forEach(function (type) {
+            input.dispatchEvent(
+              new KeyboardEvent(type, {
+                key: "Enter",
+                code: "Enter",
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+              })
+            );
+          });
+          if (form) {
+            var sb = form.querySelector('button[type="submit"]');
+            if (sb) {
+              dbg("submit: click form submit button");
+              sb.click();
+            }
+          }
+        }
+
+        async function tryAutofill() {
+          if (_authStopped) return;
+          var input = findAuthInput();
+          if (!input) return; // no lock screen present
+
+          if (captchaVisible()) {
+            _authStopped = true;
+            dbg("captcha VISIBLE/required — auto-unlock DISABLED, manual input needed");
+            return;
+          }
+
+          if (_authAttempts >= _authMaxAttempts) {
+            _authStopped = true;
+            dbg(
+              "reached max auto-unlock attempts (" +
+                _authMaxAttempts +
+                ") — stop, manual input needed"
+            );
+            return;
+          }
+
+          dbg("fetching secret via IPC get_active_node_secret...");
+          var secret = "";
+          try {
+            secret = (await ipcAuth.invoke("get_active_node_secret")) || "";
+          } catch (e) {
+            dbg(
+              "IPC get_active_node_secret threw: " +
+                (e && e.message ? e.message : e)
+            );
+            secret = "";
+          }
+          if (!secret) {
+            _authStopped = true;
+            dbg(
+              "IPC returned empty secret (node not authCode mode or no credential stored) — cannot auto-login; manual input required"
+            );
+            return;
+          }
+          dbg("secret obtained from IPC (value hidden); filling input #" + (input.id || "?"));
+
+          setNativeValue(input, secret);
+          _authAttempts++;
+
+          dbg("submitting (attempt " + _authAttempts + "/" + _authMaxAttempts + ")");
+          submitForm(input);
+          dbg("submit dispatched; attempt " + _authAttempts + " done");
+        }
+
+        var _lastDetect = null;
+        function tickAuth() {
+          if (_authStopped) return;
+          try {
+            var detected = isLikelyLockScreen();
+            if (detected !== _lastDetect) {
+              _lastDetect = detected;
+              if (detected) dbg("LOCK SCREEN DETECTED -> inputs " + dumpInputs() + " | captchaVisible=" + captchaVisible());
+              else dbg("lock screen not detected (polling)");
+            }
+            if (detected) tryAutofill();
+          } catch (e) {
+            dbg("tick error: " + (e && e.stack ? e.stack : e));
+          }
+        }
+        dbg("auto-unlock poller started (1s)");
+        tickAuth();
+        setInterval(tickAuth, 1000);
+      } else {
+        dbg("auto-unlock DISABLED: ipcRenderer unavailable in this frame");
+      }
+    } catch (e) {
+      dbg("auto-unlock bootstrap threw: " + (e && e.stack ? e.stack : e));
+    }
+  } else {
+    dbg("auto-unlock DISABLED by AUTO_UNLOCK=false");
+  }
 
   // --- Goal 2: a node-management entry injected into SiYuan's LEFT DOCK. ---
   // We add a `dock__item` (styled like SiYuan's own dock icons) to `#dockLeft`
@@ -181,8 +446,12 @@ function toWs(base) {
   return base.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
 }
 
-function startProxy(logger) {
+function startProxy(logger, opts) {
+  const onUnauthorized = (opts && opts.onUnauthorized) || null;
   let upstream = null;
+  // Debounce window for 401-driven credential refreshes (see proxyRes). Guards
+  // against a tight retry loop if the stored secret is wrong/rotated.
+  let lastRefresh = 0;
 
   const proxy = httpProxy.createProxyServer({
     ws: true,
@@ -208,6 +477,57 @@ function startProxy(logger) {
   proxy.on("proxyReqWs", (pReq) => injectAuth(pReq));
 
   proxy.on("proxyRes", (pRes, req, res) => {
+    const status = pRes.statusCode || 0;
+
+    // Keep our injected credential in sync with the live SiYuan session: when
+    // the kernel issues a fresh `siyuan` session cookie (after a successful
+    // unlock — manual OR the iframe auto-unlock), adopt it so later proxied
+    // requests stay authorized instead of being clobbered by a stale cookie.
+    // Only for authCode mode (upstream.cookie !== null); token mode never gets
+    // a session cookie from loginAuth.
+    if (status !== 401 && upstream && upstream.cookie !== null) {
+      const sc = pRes.headers && pRes.headers["set-cookie"];
+      if (sc) {
+        const arr = Array.isArray(sc) ? sc : [sc];
+        for (const c of arr) {
+          if (/^siyuan=/i.test((c || "").trim())) {
+            upstream.cookie = c.split(";")[0];
+            logger && logger("[auth] synced siyuan session cookie from response");
+            break;
+          }
+        }
+      }
+    }
+
+    // Proactively refresh a stale credential on 401 (authCode mode only). This
+    // is best-effort: it reduces how often the lock screen ever appears. The
+    // debounce + the "only when we already hold a cookie" guard make it safe
+    // against retry storms (a wrong secret yields no cookie and is skipped).
+    if (status === 401 && upstream && upstream.cookie && onUnauthorized) {
+      logger &&
+        logger(
+          "[auth] 401 from " +
+            (req.url || "?") +
+            " | mode=" +
+            (upstream.cookie ? "authCode" : "token") +
+            " | upstream=" +
+            (upstream.name || upstream.id || "?")
+        );
+      const now = Date.now();
+      if (now - lastRefresh > 3000) {
+        lastRefresh = now;
+        const base = upstream.base;
+        onUnauthorized(base)
+          .then((cookie) => {
+            if (cookie) {
+              upstream.cookie = cookie;
+              logger && logger("[auth] refreshed session cookie after 401");
+            }
+          })
+          .catch(() => {});
+      }
+    }
+
     const ct = (pRes.headers && pRes.headers["content-type"]) || "";
     const url = req.url || "";
     const isHtml = ct.indexOf("text/html") !== -1;
@@ -363,6 +683,8 @@ function startProxy(logger) {
       ENABLE_NODE_SWITCH +
       "," +
       authResolved() +
+      "," +
+      AUTO_UNLOCK +
       ");";
     const tag = "<script>" + src + "</script>";
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + tag);
